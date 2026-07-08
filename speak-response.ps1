@@ -3,23 +3,35 @@
 # then signals the hands-free voice loop (voice-loop.py) that it's the user's
 # turn to talk.
 #
-# Claude Code pipes hook JSON (including transcript_path) to this script on
-# stdin. We read the newest assistant text from the transcript, clean the
-# markdown into something pleasant to hear, speak it, and finally "fire" a
-# trigger file that voice-loop.py is waiting on. The trigger is fired on EVERY
-# exit path (even when there is nothing to speak) so the listening loop always
-# resumes and never stalls.
+# Turn-taking + feedback protection uses two files the loop watches:
+#   speaking.lock  - present WHILE this script is speaking. The loop refuses to
+#                    listen while it exists, and discards any capture that
+#                    overlapped it. This stops the mic from hearing Claude's own
+#                    TTS -- even across back-to-back replies.
+#   turn.trigger   - written when speaking finishes: "your turn". Fired on EVERY
+#                    exit path (even with nothing to speak) so the loop never
+#                    stalls.
 $ErrorActionPreference = 'SilentlyContinue'
 
-$TriggerFile = 'C:\Users\disco\.claude\voice\turn.trigger'
+$TriggerFile  = 'C:\Users\disco\.claude\voice\turn.trigger'
+$SpeakingLock = 'C:\Users\disco\.claude\voice\speaking.lock'
+
+function Ensure-Dir {
+    $dir = Split-Path $TriggerFile
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+}
+
+function Begin-Speaking {
+    # Raise the lock right before TTS starts.
+    try { Ensure-Dir; Set-Content -LiteralPath $SpeakingLock -Value '1' -Encoding ascii } catch { }
+}
 
 function Fire-Trigger {
-    # Create/touch the trigger file. voice-loop.py polls for this file, and the
-    # moment it appears the loop deletes it and starts listening again. We only
-    # call this AFTER speaking finishes, so the mic never picks up the TTS voice.
+    # Speaking is over: drop the lock, then hand the turn to the mic. Always
+    # clears the lock so a crash mid-speech can't wedge the loop shut.
+    try { if (Test-Path $SpeakingLock) { Remove-Item -LiteralPath $SpeakingLock -Force } } catch { }
     try {
-        $dir = Split-Path $TriggerFile
-        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        Ensure-Dir
         Set-Content -LiteralPath $TriggerFile -Value ([string](Get-Date).Ticks) -Encoding ascii
     } catch { }
 }
@@ -60,12 +72,13 @@ $t = [regex]::Replace($t, '\s+', ' ').Trim()
 if ($t.Length -gt 700) { $t = $t.Substring(0, 700) + '. And there is more on screen.' }
 if (-not $t) { Fire-Trigger; exit 0 }
 
+Begin-Speaking
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $s.Rate = 1
 $s.Speak($t)
 $s.Dispose()
 
-# Speaking is done -> hand the turn back to the user's mic.
+# Speaking is done -> drop the lock and hand the turn back to the user's mic.
 Fire-Trigger
 exit 0

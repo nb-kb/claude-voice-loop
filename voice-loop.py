@@ -2,11 +2,17 @@
 Hands-free voice loop for Claude Code.
 
 Flow (turn-taking):
-  1. Listen to the mic until you stop talking (silence endpointing).
-  2. Transcribe locally with faster-whisper (no cloud, no cost).
-  3. Paste the text into the focused Claude Code terminal and press Enter.
-  4. Wait for the "your turn" trigger file that speak-response.ps1 writes the
-     instant it finishes speaking Claude's reply, then listen again.
+  1. Wait for the "your turn" trigger that speak-response.ps1 writes when TTS
+     finishes speaking Claude's reply.
+  2. Listen to the mic until you stop talking (silence endpointing).
+  3. Transcribe locally with faster-whisper (no cloud, no cost).
+  4. Paste the text into the focused Claude Code terminal and press Enter.
+
+Feedback protection: speak-response.ps1 holds a "speaking.lock" while TTS is
+playing and writes "turn.trigger" when it finishes. The loop refuses to listen
+while the lock is held, and DISCARDS any capture during which Claude spoke --
+so a second reply (e.g. triggered by a finished background task while the mic
+was open) can't be heard and re-submitted as if it were you.
 
 Keep the Claude Code terminal window focused so the paste lands in the prompt.
 Stop this loop with Ctrl+C or by closing its window.
@@ -18,6 +24,7 @@ import time
 import tempfile
 
 TRIGGER = r"C:\Users\disco\.claude\voice\turn.trigger"
+SPEAKING = r"C:\Users\disco\.claude\voice\speaking.lock"
 MODEL_SIZE = os.environ.get("VOICE_MODEL", "base.en")  # tiny.en/base.en/small.en
 PAUSE_SECONDS = float(os.environ.get("VOICE_PAUSE", "1.0"))
 MAX_PHRASE = float(os.environ.get("VOICE_MAX_PHRASE", "45"))
@@ -89,42 +96,61 @@ def main():
         except OSError:
             pass
 
+    def claude_speaking():
+        # True while speak-response.ps1 is mid-TTS (speaking.lock), or a fresh
+        # turn-trigger is pending (a reply just finished speaking). Either means
+        # audio near the mic could be Claude's own voice, not yours.
+        return os.path.exists(SPEAKING) or os.path.exists(TRIGGER)
+
     def wait_for_trigger():
-        # Block until speak-response.ps1 signals Claude finished talking.
+        # Block until speak-response.ps1 signals Claude finished talking...
         while not os.path.exists(TRIGGER):
             time.sleep(0.15)
         clear_trigger()
+        # ...and hold if a *new* reply immediately started speaking.
+        while os.path.exists(SPEAKING):
+            time.sleep(0.1)
         time.sleep(0.3)  # small breath so we don't clip your first word
 
     clear_trigger()
     log("[voice] READY. Waiting for Claude to finish speaking, then I'll listen.")
 
-    # Always wait for the "your turn" trigger before listening, INCLUDING the
-    # first turn. speak-response.ps1 fires the trigger when TTS finishes, so the
-    # mic is only ever live while Claude is silent -- this prevents the loop from
-    # hearing (and re-submitting) Claude's own spoken reply.
-    prime = False
+    # need_trigger: wait for Claude's "your turn" signal before listening. Set
+    # False only to immediately re-listen after an empty/garbled capture -- it's
+    # still your turn then (no reply happened, so no new trigger will come).
+    need_trigger = True
     while True:
         try:
-            if not prime:
+            if need_trigger:
                 wait_for_trigger()
-            prime = False
 
             text = listen_once()
+
+            # Feedback guard: if Claude spoke (or finished speaking) DURING this
+            # capture -- e.g. a second reply fired by a background task while the
+            # mic was open -- the audio is Claude's own TTS. Drop it and wait for
+            # the next real turn.
+            if claude_speaking():
+                clear_trigger()
+                log("[voice] (discarded: Claude's TTS overlapped the mic)")
+                need_trigger = True
+                continue
+
             low = text.lower().strip()
             if not low or low in HALLUCINATIONS or len(low) < 2:
                 log(f"[voice] (ignored: {text!r})")
-                prime = True  # listen again right away
+                need_trigger = False  # still your turn -- listen again now
                 continue
 
             log(f"[voice] you said: {text}")
             send_text(text)
+            need_trigger = True  # wait for Claude's reply + TTS before listening
         except KeyboardInterrupt:
             log("\n[voice] stopped.")
             break
         except Exception as e:
             log(f"[voice] error: {e!r} -- re-listening")
-            prime = True
+            need_trigger = True
             time.sleep(0.5)
 
 
