@@ -97,9 +97,13 @@ def main():
         time.sleep(0.3)  # small breath so we don't clip your first word
 
     clear_trigger()
-    log("[voice] READY. Speak whenever you like. (Ctrl+C to quit.)")
+    log("[voice] READY. Waiting for Claude to finish speaking, then I'll listen.")
 
-    prime = True  # first turn: listen immediately, don't wait for a reply
+    # Always wait for the "your turn" trigger before listening, INCLUDING the
+    # first turn. speak-response.ps1 fires the trigger when TTS finishes, so the
+    # mic is only ever live while Claude is silent -- this prevents the loop from
+    # hearing (and re-submitting) Claude's own spoken reply.
+    prime = False
     while True:
         try:
             if not prime:
