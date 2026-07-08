@@ -1,0 +1,10 @@
+# Local virtual environment (recreate with uv; do not commit)
+.venv/
+
+# Runtime turn-taking signal file
+turn.trigger
+
+# Python caches / temp audio
+__pycache__/
+*.pyc
+*.wav
