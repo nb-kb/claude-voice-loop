@@ -24,11 +24,14 @@ There are two halves, tied together by a tiny signal file so they take turns:
                  voice-loop.py sees the trigger and listens again
 ```
 
-- **`voice-loop.py`** — listens to the mic until you pause, transcribes with a
-  local [faster-whisper](https://github.com/SYSTRAN/faster-whisper) model, then
-  pastes the text into whatever window is focused and presses Enter. After each
-  turn it *waits* for the trigger file before listening again, so it never
-  records while Claude is speaking.
+- **`voice-loop.py`** — listens to the mic and transcribes with a local
+  [faster-whisper](https://github.com/SYSTRAN/faster-whisper) model. Pausing
+  does **not** send — speech is buffered across pauses, and saying **"over"**
+  at the end of a phrase stops listening and sends (the word is stripped from
+  the message). It then pastes the text into whatever window is focused and
+  presses Enter. If you forget to say "over", the buffered text is sent after
+  30 s of silence anyway. After each turn it *waits* for the trigger file
+  before listening again, so it never records while Claude is speaking.
 - **`speak-response.ps1`** — the Claude Code `Stop` hook. Speaks Claude's reply
   via Windows TTS, then writes `turn.trigger` to hand the turn back to the mic.
 - **`turn.trigger`** — the one-byte handoff. Written by the speak script,
@@ -66,17 +69,21 @@ The `Stop` hook is registered in `C:\Users\disco\.claude\settings.json`:
    powershell -ExecutionPolicy Bypass -File C:\Users\disco\.claude\voice\start-voice.ps1
    ```
 3. When it prints `READY`, click back onto the **Claude Code** terminal and
-   keep it focused. Speak. Pause. It types what you said and submits.
+   keep it focused. Speak — pause and think as long as you like — then say
+   **"over"** to send. It types everything you said (minus the "over") and
+   submits.
 4. Claude answers out loud, then listening resumes automatically.
 5. Stop the loop with `Ctrl+C` (or close its window).
 
 ## Tuning (environment variables)
 
-| Variable          | Default   | Meaning                                             |
-|-------------------|-----------|-----------------------------------------------------|
-| `VOICE_MODEL`     | `base.en` | Whisper model: `tiny.en` / `base.en` / `small.en`.  |
-| `VOICE_PAUSE`     | `1.0`     | Seconds of silence that ends a phrase.              |
-| `VOICE_MAX_PHRASE`| `45`      | Max seconds of one spoken turn.                     |
+| Variable            | Default   | Meaning                                                          |
+|---------------------|-----------|------------------------------------------------------------------|
+| `VOICE_MODEL`       | `base.en` | Whisper model: `tiny.en` / `base.en` / `small.en`.               |
+| `VOICE_END_WORD`    | `over`    | Word that ends your turn and sends (stripped from the message).  |
+| `VOICE_PAUSE`       | `1.0`     | Seconds of silence that close one chunk of speech (not a send).  |
+| `VOICE_SEND_TIMEOUT`| `30`      | Silence seconds after which buffered speech sends without "over".|
+| `VOICE_MAX_PHRASE`  | `45`      | Max seconds of one uninterrupted chunk.                          |
 
 Example — more accurate model:
 ```powershell
