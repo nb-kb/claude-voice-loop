@@ -22,9 +22,10 @@ if (-not (Test-Path $venvPy)) {
     exit 1
 }
 if (-not $env:VOICE_MODEL) { $env:VOICE_MODEL = 'base.en' }
-# Seconds of silence that end a spoken turn. Higher = more room to pause
-# mid-sentence (good for slower/deliberate speech).
-if (-not $env:VOICE_PAUSE) { $env:VOICE_PAUSE = '5' }
+# Seconds of silence that close one CHUNK of speech. Pausing no longer sends
+# the message -- say the end word ("over" by default, see VOICE_END_WORD) to
+# send -- so this can be short for a snappy handoff after you say it.
+if (-not $env:VOICE_PAUSE) { $env:VOICE_PAUSE = '1.5' }
 
 Write-Host "Starting voice loop (model: $env:VOICE_MODEL). Ctrl+C to stop." -ForegroundColor Cyan
 & $venvPy $script
